@@ -1,38 +1,50 @@
 # pi-copy-clear
 
-A [Pi](https://pi.dev) extension that copies the current prompt input to the system clipboard and clears the editor, bound to **Ctrl+X**.
+A [Pi](https://pi.dev) extension that binds keyboard shortcuts to editor actions:
+
+- **Copy + clear** the current prompt to the system clipboard (special `"copy-clear"` action).
+- **Submit** an arbitrary text payload to the agent as a user message
+
+## Default bindings
+
+| Shortcut | Action |
+|----------|--------|
+| `Ctrl+X` | Copies the current prompt to the clipboard and clears the editor |
 
 ## Install
 
-### As a local Pi package
-
-From this directory:
+### From GitHub
 
 ```bash
-pi install .
-```
-
-Or add it to your project settings:
-
-```bash
-pi install . -l
-```
-
-### As a global extension for quick testing
-
-```bash
-pi -e ./src/index.ts
+pi install git:github.com/Squirreljetpack/pi-copy-clear
 ```
 
 ## Usage
 
-While typing in Pi's input editor, press **Ctrl+X** to copy the entire current prompt to your system clipboard and clear the editor.
+While typing in Pi's input editor, press one of the configured shortcuts:
 
-A brief notification confirms the action.
+- **Ctrl+X** — Copies the entire current prompt to your system clipboard and clears the editor. Only acts when the editor has text; a brief notification confirms the action.
+- Any other configured shortcut — Submits its `text` payload to the agent as a user message.
 
-## Keybinding
+## Configuration
 
-The shortcut is registered via Pi's extension shortcut API. If **Ctrl+X** conflicts with your terminal or a custom `keybindings.json` binding, you can override it in `~/.pi/agent/keybindings.json` or change the key in `src/index.ts`.
+Global settings: `~/.pi/agent/settings.json`
+Project settings: `.pi/settings.json` (overrides global)
+
+```json
+{
+  "pi-copy-clear": {
+    "bindings": [
+      { "key": "ctrl+x", "text": "copy-clear" },
+      { "key": "ctrl+l", "text": "look at the failing tests and propose a fix" }
+    ]
+  }
+}
+```
+
+
+> [!NOTE]
+> This cannot submit slash commands.
 
 ## Development
 
