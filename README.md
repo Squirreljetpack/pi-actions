@@ -2,14 +2,10 @@
 
 A [Pi](https://pi.dev) extension that binds keyboard shortcuts to editor actions:
 
-- **Copy + clear** the current prompt to the system clipboard (special `"copy-clear"` action).
-- **Submit** an arbitrary text payload to the agent as a user message
-
-## Default bindings
-
-| Shortcut | Action |
-|----------|--------|
-| `Ctrl+X` | Copies the current prompt to the clipboard and clears the editor |
+- **Copy + clear** the current prompt to the system clipboard (key `copy-clear::copy`).
+- **Copy code** — copies the content of the first fenced code block from the **last assistant response** to the clipboard (key `copy-clear::copy-code`).
+- **Copy code all** — copies all fenced code blocks from the **last assistant response**, joined by triple newlines (key `copy-clear::copy-code-all`).
+- **Submit** an arbitrary text payload to the agent as a user message (any other `copy-clear::*` binding)
 
 ## Install
 
@@ -23,28 +19,29 @@ pi install git:github.com/Squirreljetpack/pi-copy-clear
 
 While typing in Pi's input editor, press one of the configured shortcuts:
 
-- **Ctrl+X** — Copies the entire current prompt to your system clipboard and clears the editor. Only acts when the editor has text; a brief notification confirms the action.
-- Any other configured shortcut — Submits its `text` payload to the agent as a user message.
+- **`copy-clear::copy`** — Copies the current prompt to the clipboard and clears the editor.
+- **`copy-clear::copy-code`** — Copies the first fenced code block from the last assistant response.
+- **`copy-clear::copy-code-all`** — Copies all fenced code blocks from the last assistant response, joined by triple newline.
+- Any other `copy-clear::*` binding — Submits its payload text to the agent as a user message.
 
 ## Configuration
 
-Global settings: `~/.pi/agent/settings.json`
-Project settings: `.pi/settings.json` (overrides global)
+Global keybindings: `~/.pi/agent/keybindings.json`
+Project keybindings: `.pi/keybindings.json` (overrides global)
+
+Pi-copy-clear only processes entries with the `copy-clear::` prefix:
 
 ```json
 {
-  "pi-copy-clear": {
-    "bindings": [
-      { "key": "ctrl+x", "text": "copy-clear" },
-      { "key": "ctrl+l", "text": "look at the failing tests and propose a fix" }
-    ]
-  }
+  "copy-clear::copy": "ctrl+x",
+  "copy-clear::copy-code": "alt+x",
+  "app.models.clearAll": "ctrl+shift+x",
+  "app.message.copy": "ctrl+shift+x"
 }
 ```
 
-
 > [!NOTE]
-> This cannot submit slash commands.
+> This extension cannot submit slash commands.
 
 ## Development
 

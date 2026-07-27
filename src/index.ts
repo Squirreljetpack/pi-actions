@@ -5,70 +5,64 @@ import type {
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { CONFIG_DIR_NAME, getAgentDir } from "@earendil-works/pi-coding-agent";
-import { Key, type KeyId } from "@earendil-works/pi-tui";
+import type { KeyId } from "@earendil-works/pi-tui";
 import clipboard from "clipboardy";
 
-const SETTINGS_KEY = "pi-copy-clear";
-
-/** Magic `text` value that triggers the copy+clear action instead of being submitted. */
-const COPY_CLEAR_ACTION = "copy-clear";
-
-const DEFAULT_BINDINGS: ReadonlyArray<{ key: KeyId; text: string }> = [
-	{ key: Key.ctrl("x"), text: COPY_CLEAR_ACTION },
-];
+const COPY_CLEAR_PREFIX = "copy-clear::";
 
 interface Binding {
 	key: KeyId;
 	text: string;
 }
 
-interface ExtensionSettings {
-	bindings?: Binding[];
-}
+function loadKeybindings(): Record<string, string> {
+	const globalPath = join(getAgentDir(), "keybindings.json");
+	const projectPath = join(process.cwd(), CONFIG_DIR_NAME, "keybindings.json");
 
-function loadSettings(): ExtensionSettings {
-	const globalPath = join(getAgentDir(), "settings.json");
-	const projectPath = join(process.cwd(), CONFIG_DIR_NAME, "settings.json");
-
-	let globalSettings: ExtensionSettings = {};
-	let projectSettings: ExtensionSettings = {};
+	let globalBindings: Record<string, string> = {};
+	let projectBindings: Record<string, string> = {};
 
 	if (existsSync(globalPath)) {
 		try {
-			const content = readFileSync(globalPath, "utf-8");
-			globalSettings =
-				(JSON.parse(content)[SETTINGS_KEY] as ExtensionSettings) ?? {};
+			globalBindings = JSON.parse(readFileSync(globalPath, "utf-8"));
 		} catch {
-			// Ignore malformed global settings.
+			// Ignore malformed global keybindings.
 		}
 	}
 
 	if (existsSync(projectPath)) {
 		try {
-			const content = readFileSync(projectPath, "utf-8");
-			projectSettings =
-				(JSON.parse(content)[SETTINGS_KEY] as ExtensionSettings) ?? {};
+			projectBindings = JSON.parse(readFileSync(projectPath, "utf-8"));
 		} catch {
-			// Ignore malformed project settings.
+			// Ignore malformed project keybindings.
 		}
 	}
 
-	return { ...globalSettings, ...projectSettings };
+	return { ...globalBindings, ...projectBindings };
 }
 
-function isBinding(value: unknown): value is Binding {
-	if (typeof value !== "object" || value === null) return false;
-	const candidate = value as Partial<Binding>;
-	return (
-		typeof candidate.key === "string" && typeof candidate.text === "string"
-	);
+function resolveBindings(): Binding[] {
+	const all = loadKeybindings();
+	return Object.entries(all)
+		.filter(([key]) => key.startsWith(COPY_CLEAR_PREFIX))
+		.map(([text, key]) => ({ key: key as KeyId, text }));
 }
 
-function resolveBindings(settings: ExtensionSettings): Binding[] {
-	if (Array.isArray(settings.bindings)) {
-		return settings.bindings.filter(isBinding);
+const CODE_BLOCK_RE = /^```[^\n]*\n([\s\S]*?)\n```[ \t]*$/gm;
+
+function extractFirstCodeBlock(text: string): string | null {
+	const match = text.match(CODE_BLOCK_RE);
+	return match?.[1] ?? null;
+}
+
+function extractAllCodeBlocks(text: string): string[] {
+	const regex = new RegExp(CODE_BLOCK_RE.source, CODE_BLOCK_RE.flags);
+	const blocks: string[] = [];
+	let match;
+	while ((match = regex.exec(text)) !== null) {
+		blocks.push(match[1]);
 	}
-	return DEFAULT_BINDINGS.map((b) => ({ ...b }));
+	return blocks;
 }
 
 function handleCopyClear(ctx: ExtensionContext): void {
@@ -80,6 +74,81 @@ function handleCopyClear(ctx: ExtensionContext): void {
 	}
 }
 
+function getMessageText(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (Array.isArray(content)) {
+		return content
+			.filter(
+				(item): item is { type: string; text?: string } =>
+					typeof item === "object" && item !== null,
+			)
+			.filter((item) => item.type === "text" && typeof item.text === "string")
+			.map((item) => item.text!)
+			.join("");
+	}
+	return "";
+}
+
+function handleCopyCode(ctx: ExtensionContext): void {
+	// Try the last assistant response first
+	const entries = ctx.sessionManager.getEntries();
+	let text: string | null = null;
+	for (let i = entries.length - 1; i >= 0; i--) {
+		const entry = entries[i];
+		if ((entry as { type?: string }).type === "message") {
+			const msg = (entry as { message?: { role?: string; content?: unknown } })
+				.message;
+			if (msg && msg.role === "assistant") {
+				text = getMessageText(msg.content);
+				break;
+			}
+		}
+	}
+
+	// Fall back to the current prompt if no assistant response found
+	if (text === null) {
+		text = ctx.ui.getEditorText();
+	}
+
+	const code = extractFirstCodeBlock(text);
+	if (code !== null) {
+		clipboard.writeSync(code);
+		ctx.ui.notify("First code block copied to clipboard!", "info");
+	} else {
+		ctx.ui.notify("No fenced code block found in the prompt.", "warning");
+	}
+}
+
+function handleCopyCodeAll(ctx: ExtensionContext): void {
+	// Try the last assistant response first
+	const entries = ctx.sessionManager.getEntries();
+	let text: string | null = null;
+	for (let i = entries.length - 1; i >= 0; i--) {
+		const entry = entries[i];
+		if ((entry as { type?: string }).type === "message") {
+			const msg = (entry as { message?: { role?: string; content?: unknown } })
+				.message;
+			if (msg && msg.role === "assistant") {
+				text = getMessageText(msg.content);
+				break;
+			}
+		}
+	}
+
+	// Fall back to the current prompt if no assistant response found
+	if (text === null) {
+		text = ctx.ui.getEditorText();
+	}
+
+	const blocks = extractAllCodeBlocks(text);
+	if (blocks.length > 0) {
+		clipboard.writeSync(blocks.join("\n\n\n"));
+		ctx.ui.notify(`${blocks.length} code blocks copied to clipboard!`, "info");
+	} else {
+		ctx.ui.notify("No fenced code blocks found in the prompt.", "warning");
+	}
+}
+
 function makeSubmitHandler(pi: ExtensionAPI, text: string): () => void {
 	return () => {
 		pi.sendUserMessage(text);
@@ -87,20 +156,32 @@ function makeSubmitHandler(pi: ExtensionAPI, text: string): () => void {
 }
 
 export default function activate(pi: ExtensionAPI) {
-	const settings = loadSettings();
-	const bindings = resolveBindings(settings);
+	const bindings = resolveBindings();
 
 	for (const { key, text } of bindings) {
-		if (text === COPY_CLEAR_ACTION) {
+		if (text === `${COPY_CLEAR_PREFIX}copy`) {
 			pi.registerShortcut(key, {
 				description:
 					"Copy the current input prompt to the clipboard and clear it.",
 				handler: handleCopyClear,
 			});
-		} else {
+		} else if (text === `${COPY_CLEAR_PREFIX}copy-code`) {
 			pi.registerShortcut(key, {
-				description: `Submit "${text}" to the agent.`,
-				handler: makeSubmitHandler(pi, text),
+				description: "Copy the first fenced code block to the clipboard.",
+				handler: handleCopyCode,
+			});
+		} else if (text === `${COPY_CLEAR_PREFIX}copy-code-all`) {
+			pi.registerShortcut(key, {
+				description:
+					"Copy all fenced code blocks to the clipboard, joined by triple newline.",
+				handler: handleCopyCodeAll,
+			});
+		} else {
+			// For any other copy-clear:: entry, submit the payload text.
+			const payload = text.slice(COPY_CLEAR_PREFIX.length);
+			pi.registerShortcut(key, {
+				description: `Submit "${payload}" to the agent.`,
+				handler: makeSubmitHandler(pi, payload),
 			});
 		}
 	}
