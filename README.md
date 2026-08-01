@@ -43,6 +43,10 @@ Pi-copy-clear only processes entries with the `copy-clear::` prefix:
 > [!NOTE]
 > This extension cannot submit slash commands.
 
+## Clipboard method
+
+Copy actions prefer **OSC 52** (the escape-sequence clipboard), which works over SSH and on Wayland where native clipboard access often fails. Inside **tmux** the bare sequence is used — tmux forwards it via its `set-clipboard` option (default on/external) — while inside **GNU screen** it is wrapped in a DCS passthrough that screen forwards to the outer terminal. When the host terminal doesn't look like it supports OSC 52 (checked via `$TERM`, `$TERM_PROGRAM`, `$WT_SESSION`, `$TMUX`, `$STY`, and remote-session vars `$SSH_CONNECTION`/`$SSH_CLIENT`/`$MOSH_CONNECTION`), the extension falls back to the legacy native clipboard (`clipboardy`).
+
 ## Development
 
 ```bash
