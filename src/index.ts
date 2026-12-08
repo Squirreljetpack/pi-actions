@@ -1,8 +1,14 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
+	SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import { CONFIG_DIR_NAME, getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { KeyId } from "@earendil-works/pi-tui";
@@ -11,6 +17,7 @@ import clipboard from "clipboardy";
 const ACTIONS_PREFIX = "actions::";
 const SUBMIT_PREFIX = `${ACTIONS_PREFIX}submit::`;
 const PICK_ID = `${ACTIONS_PREFIX}pick`;
+const DUMP_FILE = "SESSION.md";
 
 interface Binding {
 	/** Command id as written in keybindings.json, e.g. "actions::copy". */
@@ -233,6 +240,134 @@ function handleCopyCodeAll(ctx: ExtensionContext): void {
 	}
 }
 
+/** Editor text reduced to a single-line id that is clean in JSON and in the picker. */
+function sanitizePrompt(text: string): string {
+	return text
+		.replace(/[\u0000-\u001f\u007f]/g, " ")
+		.replace(/["\\]/g, "'")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
+function handleSavePrompt(ctx: ExtensionContext): void {
+	const prompt = sanitizePrompt(ctx.ui.getEditorText());
+	if (prompt.length === 0) return;
+
+	const path = join(getAgentDir(), "keybindings.json");
+	let bindings: Record<string, unknown> = {};
+	if (existsSync(path)) {
+		try {
+			const parsed: unknown = JSON.parse(readFileSync(path, "utf-8"));
+			if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error();
+			bindings = parsed as Record<string, unknown>;
+		} catch {
+			ctx.ui.notify("keybindings.json is not a JSON object", "warning");
+			return;
+		}
+	}
+
+	const id = `${SUBMIT_PREFIX}${prompt}`;
+	if (Object.hasOwn(bindings, id)) {
+		ctx.ui.notify("Prompt is already in the picker", "info");
+		return;
+	}
+
+	mkdirSync(dirname(path), { recursive: true });
+	bindings[id] = "";
+	writeFileSync(path, `${JSON.stringify(bindings, null, 2)}\n`, "utf-8");
+	ctx.ui.notify("Prompt added to the picker", "info");
+}
+
+/** Tool call line: name plus the short scalar arguments, never file payloads. */
+function renderToolCall(name: string, args: unknown): string {
+	const parts: string[] = [];
+	if (typeof args === "object" && args !== null) {
+		for (const [key, value] of Object.entries(args as Record<string, unknown>)) {
+			if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
+				continue;
+			}
+			const scalar = String(value).replace(/\s+/g, " ");
+			if (scalar.length > 80) continue;
+			parts.push(`${key}=${scalar}`);
+		}
+	}
+	const argsText = parts.join(" ");
+	return argsText ? `> **${name}** ${argsText}` : `> **${name}**`;
+}
+
+function renderAssistantContent(content: unknown): string {
+	if (!Array.isArray(content)) return "";
+	const parts: string[] = [];
+	for (const item of content) {
+		if (typeof item !== "object" || item === null) continue;
+		const block = item as {
+			type?: string;
+			text?: string;
+			thinking?: string;
+			name?: string;
+			arguments?: unknown;
+		};
+		if (block.type === "thinking" && block.thinking) {
+			parts.push(`#### thinking\n\n${block.thinking.trim()}`);
+		} else if (block.type === "text" && block.text) {
+			parts.push(block.text.trim());
+		} else if (block.type === "toolCall" && block.name) {
+			parts.push(renderToolCall(block.name, block.arguments));
+		}
+	}
+	return parts.join("\n\n");
+}
+
+function renderEntry(entry: SessionEntry): string {
+	if (entry.type === "compaction") return `## compaction summary\n\n${entry.summary.trim()}`;
+	if (entry.type === "branch_summary") return `## branch summary\n\n${entry.summary.trim()}`;
+	if (entry.type !== "message") return "";
+	const message = entry.message as { role?: string; content?: unknown; command?: string };
+	switch (message.role) {
+		case "user": {
+			const text = getMessageText(message.content).trim();
+			return text ? `## user\n\n${text}` : "";
+		}
+		case "assistant": {
+			const text = renderAssistantContent(message.content);
+			return text ? `## assistant\n\n${text}` : "";
+		}
+		case "bashExecution": {
+			const command = String(message.command ?? "").trim();
+			return command ? `> $ ${command}` : "";
+		}
+		default:
+			return "";
+	}
+}
+
+function renderTranscript(ctx: ExtensionContext, entries: SessionEntry[]): string {
+	const header = [
+		"# Session dump",
+		"",
+		`- dumped: ${new Date().toISOString()}`,
+		`- session: ${ctx.sessionManager.getSessionId()}`,
+		`- cwd: ${ctx.cwd}`,
+		`- entries: ${entries.length}`,
+	].join("\n");
+	const body = entries
+		.map(renderEntry)
+		.filter((block) => block.length > 0)
+		.join("\n\n");
+	return `${header}\n\n${body}\n`;
+}
+
+function handleDumpSession(ctx: ExtensionContext): void {
+	const entries = ctx.sessionManager.getEntries();
+	if (!entries.some((entry) => entry.type === "message")) {
+		ctx.ui.notify("Nothing to dump yet", "info");
+		return;
+	}
+	const path = join(ctx.cwd, DUMP_FILE);
+	writeFileSync(path, renderTranscript(ctx, entries), "utf-8");
+	ctx.ui.notify(`Conversation dumped to ${path}`, "info");
+}
+
 interface Action {
 	/** Command id as written in keybindings.json, e.g. "actions::copy". */
 	id: string;
@@ -273,6 +408,20 @@ function buildActions(pi: ExtensionAPI, bindings: Binding[]): Action[] {
 			available: hasCodeBlocks,
 			run: handleCopyCodeAll,
 		},
+		{
+			id: `${ACTIONS_PREFIX}save`,
+			label: "Save prompt to the picker",
+			key: boundKey(`${ACTIONS_PREFIX}save`),
+			available: (ctx) => ctx.ui.getEditorText().trim().length > 0,
+			run: handleSavePrompt,
+		},
+		{
+			id: `${ACTIONS_PREFIX}dump`,
+			label: `Dump conversation to ${DUMP_FILE}`,
+			key: boundKey(`${ACTIONS_PREFIX}dump`),
+			available: (ctx) => ctx.sessionManager.getEntries().some((entry) => entry.type === "message"),
+			run: handleDumpSession,
+		},
 	];
 
 	for (const { id, key, payload } of bindings) {
@@ -290,7 +439,7 @@ function buildActions(pi: ExtensionAPI, bindings: Binding[]): Action[] {
 }
 
 /** Picker over every action that can run right now. */
-function buildPicker(actions: Action[]): Action {
+function buildPicker(allActions: () => Action[]): Action {
 	return {
 		id: PICK_ID,
 		label: "Pick an action",
@@ -300,7 +449,7 @@ function buildPicker(actions: Action[]): Action {
 				ctx.ui.notify("actions: the picker needs an interactive session", "warning");
 				return;
 			}
-			const available = actions.filter((action) => action.available(ctx));
+			const available = allActions().filter((action) => action.available(ctx));
 			if (available.length === 0) {
 				ctx.ui.notify("actions: nothing to do right now", "warning");
 				return;
@@ -319,7 +468,7 @@ function buildPicker(actions: Action[]): Action {
 export default function activate(pi: ExtensionAPI) {
 	const bindings = resolveBindings();
 	const actions = buildActions(pi, bindings);
-	const picker = buildPicker(actions);
+	const picker = buildPicker(() => buildActions(pi, resolveBindings()));
 	const byId = new Map(actions.map((action) => [action.id, action]));
 
 	for (const { id, key } of bindings) {
