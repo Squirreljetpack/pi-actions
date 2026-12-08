@@ -1,49 +1,49 @@
-# pi-copy-clear
+# pi-actions
 
 A [Pi](https://pi.dev) extension that binds keyboard shortcuts to editor actions:
 
-- **Copy + clear** the current prompt to the system clipboard (key `copy-clear::copy`).
-- **Copy code** — copies the content of the first fenced code block from the **last assistant response** to the clipboard (key `copy-clear::copy-code`).
-- **Copy code all** — copies all fenced code blocks from the **last assistant response**, joined by triple newlines (key `copy-clear::copy-code-all`).
-- **Pick** — opens a menu of every action that can run right now, each labelled with its shortcut (key `copy-clear::pick`, also available as `/copy-clear`).
-- **Submit** an arbitrary text payload to the agent as a user message (id `copy-clear::submit::<text>`)
+- **Copy + clear** the current prompt to the system clipboard (key `actions::copy`).
+- **Copy code** — copies the content of the first fenced code block from the **last assistant response** to the clipboard (key `actions::copy-code`).
+- **Copy code all** — copies all fenced code blocks from the **last assistant response**, joined by triple newlines (key `actions::copy-code-all`).
+- **Pick** — opens a menu of every action that can run right now, each labelled with its shortcut (key `actions::pick`, also available as `/actions`).
+- **Submit** an arbitrary text payload to the agent as a user message (id `actions::submit::<text>`)
 
 ## Install
 
 ### From GitHub
 
 ```bash
-pi install git:github.com/Squirreljetpack/pi-copy-clear
+pi install git:github.com/Squirreljetpack/pi-actions
 ```
 
 ## Usage
 
 While typing in Pi's input editor, press one of the configured shortcuts:
 
-- **`copy-clear::copy`** — Copies the current prompt to the clipboard and clears the editor.
-- **`copy-clear::copy-code`** — Copies the first fenced code block from the last assistant response.
-- **`copy-clear::copy-code-all`** — Copies all fenced code blocks from the last assistant response, joined by triple newline.
-- **`copy-clear::pick`** — Opens a picker listing the actions above plus every bound submit payload, each labelled with its shortcut. Actions that cannot run right now (empty prompt, no fenced code block in the last assistant response) are left out. The picker is also on the command menu as `/copy-clear`, so it works without a keybinding.
-- **`copy-clear::submit::<text>`** — Submits `<text>` to the agent as a user message, e.g. `"copy-clear::submit::run the tests": "alt+t"`.
+- **`actions::copy`** — Copies the current prompt to the clipboard and clears the editor.
+- **`actions::copy-code`** — Copies the first fenced code block from the last assistant response.
+- **`actions::copy-code-all`** — Copies all fenced code blocks from the last assistant response, joined by triple newline.
+- **`actions::pick`** — Opens a picker listing the actions above plus every bound submit payload, each labelled with its shortcut. Actions that cannot run right now (empty prompt, no fenced code block in the last assistant response) are left out. The picker is also on the command menu as `/actions`, so it works without a keybinding.
+- **`actions::submit::<text>`** — Submits `<text>` to the agent as a user message, e.g. `"actions::submit::run the tests": "alt+t"`.
 
 ## Configuration
 
 Global keybindings: `~/.pi/agent/keybindings.json`
 Project keybindings: `.pi/keybindings.json` (overrides global)
 
-Pi-copy-clear only processes entries with the `copy-clear::` prefix:
+Pi-actions only processes entries with the `actions::` prefix:
 
 ```json
 {
-  "copy-clear::copy": "ctrl+x",
-  "copy-clear::pick": "alt+p",
-  "copy-clear::copy-code": "alt+x",
-  "copy-clear::submit::run the tests": "alt+t",
+  "actions::copy": "ctrl+x",
+  "actions::pick": "alt+p",
+  "actions::copy-code": "alt+x",
+  "actions::submit::run the tests": "alt+t",
   "app.models.clearAll": "ctrl+u"
 }
 ```
 
-Any `copy-clear::` id that is not one of the actions above and carries no `submit::`
+Any `actions::` id that is not one of the actions above and carries no `submit::`
 payload is ignored.
 
 > [!NOTE]

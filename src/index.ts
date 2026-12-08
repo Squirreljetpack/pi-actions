@@ -8,15 +8,15 @@ import { CONFIG_DIR_NAME, getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { KeyId } from "@earendil-works/pi-tui";
 import clipboard from "clipboardy";
 
-const COPY_CLEAR_PREFIX = "copy-clear::";
-const SUBMIT_PREFIX = `${COPY_CLEAR_PREFIX}submit::`;
-const PICK_ID = `${COPY_CLEAR_PREFIX}pick`;
+const ACTIONS_PREFIX = "actions::";
+const SUBMIT_PREFIX = `${ACTIONS_PREFIX}submit::`;
+const PICK_ID = `${ACTIONS_PREFIX}pick`;
 
 interface Binding {
-	/** Command id as written in keybindings.json, e.g. "copy-clear::copy". */
+	/** Command id as written in keybindings.json, e.g. "actions::copy". */
 	id: string;
 	key: KeyId;
-	/** Message text carried by `copy-clear::submit::<text>` ids. */
+	/** Message text carried by `actions::submit::<text>` ids. */
 	payload?: string;
 }
 
@@ -48,7 +48,7 @@ function loadKeybindings(): Record<string, string> {
 
 function resolveBindings(): Binding[] {
 	return Object.entries(loadKeybindings())
-		.filter(([id]) => id.startsWith(COPY_CLEAR_PREFIX))
+		.filter(([id]) => id.startsWith(ACTIONS_PREFIX))
 		.map(([id, key]) => ({
 			id,
 			key: key as KeyId,
@@ -234,7 +234,7 @@ function handleCopyCodeAll(ctx: ExtensionContext): void {
 }
 
 interface Action {
-	/** Command id as written in keybindings.json, e.g. "copy-clear::copy". */
+	/** Command id as written in keybindings.json, e.g. "actions::copy". */
 	id: string;
 	/** Picker entry. */
 	label: string;
@@ -253,23 +253,23 @@ function buildActions(pi: ExtensionAPI, bindings: Binding[]): Action[] {
 
 	const actions: Action[] = [
 		{
-			id: `${COPY_CLEAR_PREFIX}copy`,
+			id: `${ACTIONS_PREFIX}copy`,
 			label: "Copy prompt & clear",
-			key: boundKey(`${COPY_CLEAR_PREFIX}copy`),
+			key: boundKey(`${ACTIONS_PREFIX}copy`),
 			available: (ctx) => ctx.ui.getEditorText().trim().length > 0,
 			run: handleCopyClear,
 		},
 		{
-			id: `${COPY_CLEAR_PREFIX}copy-code`,
+			id: `${ACTIONS_PREFIX}copy-code`,
 			label: "Copy first code block",
-			key: boundKey(`${COPY_CLEAR_PREFIX}copy-code`),
+			key: boundKey(`${ACTIONS_PREFIX}copy-code`),
 			available: hasCodeBlocks,
 			run: handleCopyCode,
 		},
 		{
-			id: `${COPY_CLEAR_PREFIX}copy-code-all`,
+			id: `${ACTIONS_PREFIX}copy-code-all`,
 			label: "Copy all code blocks",
-			key: boundKey(`${COPY_CLEAR_PREFIX}copy-code-all`),
+			key: boundKey(`${ACTIONS_PREFIX}copy-code-all`),
 			available: hasCodeBlocks,
 			run: handleCopyCodeAll,
 		},
@@ -297,18 +297,18 @@ function buildPicker(actions: Action[]): Action {
 		available: () => true,
 		run: async (ctx) => {
 			if (!ctx.hasUI) {
-				ctx.ui.notify("copy-clear: the picker needs an interactive session", "warning");
+				ctx.ui.notify("actions: the picker needs an interactive session", "warning");
 				return;
 			}
 			const available = actions.filter((action) => action.available(ctx));
 			if (available.length === 0) {
-				ctx.ui.notify("copy-clear: nothing to do right now", "warning");
+				ctx.ui.notify("actions: nothing to do right now", "warning");
 				return;
 			}
 			const labels = available.map((action) =>
 				action.key ? `${action.label} (${action.key})` : action.label,
 			);
-			const choice = await ctx.ui.select("copy-clear", labels);
+			const choice = await ctx.ui.select("actions", labels);
 			if (choice === undefined) return;
 			const picked = available[labels.indexOf(choice)];
 			if (picked) await picked.run(ctx);
@@ -331,8 +331,8 @@ export default function activate(pi: ExtensionAPI) {
 		});
 	}
 
-	pi.registerCommand("copy-clear", {
-		description: "Pick a copy-clear action",
+	pi.registerCommand("actions", {
+		description: "Pick an action",
 		handler: async (_args, ctx) => {
 			await picker.run(ctx);
 		},

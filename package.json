@@ -1,5 +1,5 @@
 {
-	"name": "pi-copy-clear",
+	"name": "pi-actions",
 	"version": "1.0.0",
 	"description": "Pi extension that binds keyboard shortcuts to editor actions: copy+clear the current prompt, copy code blocks from the last response, submit fixed text payloads, or pick one of them from a menu.",
 	"keywords": [
