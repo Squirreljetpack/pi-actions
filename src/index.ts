@@ -9,10 +9,15 @@ import type { KeyId } from "@earendil-works/pi-tui";
 import clipboard from "clipboardy";
 
 const COPY_CLEAR_PREFIX = "copy-clear::";
+const SUBMIT_PREFIX = `${COPY_CLEAR_PREFIX}submit::`;
+const PICK_ID = `${COPY_CLEAR_PREFIX}pick`;
 
 interface Binding {
+	/** Command id as written in keybindings.json, e.g. "copy-clear::copy". */
+	id: string;
 	key: KeyId;
-	command: string;
+	/** Message text carried by `copy-clear::submit::<text>` ids. */
+	payload?: string;
 }
 
 function loadKeybindings(): Record<string, string> {
@@ -42,10 +47,15 @@ function loadKeybindings(): Record<string, string> {
 }
 
 function resolveBindings(): Binding[] {
-	const all = loadKeybindings();
-	return Object.entries(all)
-		.filter(([key]) => key.startsWith(COPY_CLEAR_PREFIX))
-		.map(([command, key]) => ({ key: key as KeyId, command }));
+	return Object.entries(loadKeybindings())
+		.filter(([id]) => id.startsWith(COPY_CLEAR_PREFIX))
+		.map(([id, key]) => ({
+			id,
+			key: key as KeyId,
+			payload: id.startsWith(SUBMIT_PREFIX)
+				? id.slice(SUBMIT_PREFIX.length)
+				: undefined,
+		}));
 }
 
 // --- OSC 52 clipboard ------------------------------------------------------
@@ -223,40 +233,108 @@ function handleCopyCodeAll(ctx: ExtensionContext): void {
 	}
 }
 
-function makeSubmitHandler(pi: ExtensionAPI, text: string): () => void {
-	return () => {
-		pi.sendUserMessage(text);
+interface Action {
+	/** Command id as written in keybindings.json, e.g. "copy-clear::copy". */
+	id: string;
+	/** Picker entry. */
+	label: string;
+	/** Bound shortcut, shown in the picker next to the label. */
+	key?: KeyId;
+	/** Whether the action can run against the current editor and session state. */
+	available(ctx: ExtensionContext): boolean;
+	run(ctx: ExtensionContext): void | Promise<void>;
+}
+
+function buildActions(pi: ExtensionAPI, bindings: Binding[]): Action[] {
+	const boundKey = (id: string) =>
+		bindings.find((binding) => binding.id === id)?.key;
+	const hasCodeBlocks = (ctx: ExtensionContext) =>
+		extractCodeBlocks(getLastAssistantText(ctx)).length > 0;
+
+	const actions: Action[] = [
+		{
+			id: `${COPY_CLEAR_PREFIX}copy`,
+			label: "Copy prompt & clear",
+			key: boundKey(`${COPY_CLEAR_PREFIX}copy`),
+			available: (ctx) => ctx.ui.getEditorText().trim().length > 0,
+			run: handleCopyClear,
+		},
+		{
+			id: `${COPY_CLEAR_PREFIX}copy-code`,
+			label: "Copy first code block",
+			key: boundKey(`${COPY_CLEAR_PREFIX}copy-code`),
+			available: hasCodeBlocks,
+			run: handleCopyCode,
+		},
+		{
+			id: `${COPY_CLEAR_PREFIX}copy-code-all`,
+			label: "Copy all code blocks",
+			key: boundKey(`${COPY_CLEAR_PREFIX}copy-code-all`),
+			available: hasCodeBlocks,
+			run: handleCopyCodeAll,
+		},
+	];
+
+	for (const { id, key, payload } of bindings) {
+		if (!payload) continue;
+		actions.push({
+			id,
+			label: `Submit: ${payload}`,
+			key,
+			available: () => true,
+			run: () => pi.sendUserMessage(payload),
+		});
+	}
+
+	return actions;
+}
+
+/** Picker over every action that can run right now. */
+function buildPicker(actions: Action[]): Action {
+	return {
+		id: PICK_ID,
+		label: "Pick an action",
+		available: () => true,
+		run: async (ctx) => {
+			if (!ctx.hasUI) {
+				ctx.ui.notify("copy-clear: the picker needs an interactive session", "warning");
+				return;
+			}
+			const available = actions.filter((action) => action.available(ctx));
+			if (available.length === 0) {
+				ctx.ui.notify("copy-clear: nothing to do right now", "warning");
+				return;
+			}
+			const labels = available.map((action) =>
+				action.key ? `${action.label} (${action.key})` : action.label,
+			);
+			const choice = await ctx.ui.select("copy-clear", labels);
+			if (choice === undefined) return;
+			const picked = available[labels.indexOf(choice)];
+			if (picked) await picked.run(ctx);
+		},
 	};
 }
 
 export default function activate(pi: ExtensionAPI) {
 	const bindings = resolveBindings();
+	const actions = buildActions(pi, bindings);
+	const picker = buildPicker(actions);
+	const byId = new Map(actions.map((action) => [action.id, action]));
 
-	for (const { key, command } of bindings) {
-		if (command === `${COPY_CLEAR_PREFIX}copy`) {
-			pi.registerShortcut(key, {
-				description:
-					"Copy the current input prompt to the clipboard and clear it.",
-				handler: handleCopyClear,
-			});
-		} else if (command === `${COPY_CLEAR_PREFIX}copy-code`) {
-			pi.registerShortcut(key, {
-				description: "Copy the first fenced code block to the clipboard.",
-				handler: handleCopyCode,
-			});
-		} else if (command === `${COPY_CLEAR_PREFIX}copy-code-all`) {
-			pi.registerShortcut(key, {
-				description:
-					"Copy all fenced code blocks to the clipboard, joined by triple newline.",
-				handler: handleCopyCodeAll,
-			});
-		} else {
-			// For any other copy-clear:: entry, submit the payload text.
-			const payload = command.slice(COPY_CLEAR_PREFIX.length);
-			pi.registerShortcut(key, {
-				description: `Submit "${payload}" to the agent.`,
-				handler: makeSubmitHandler(pi, payload),
-			});
-		}
+	for (const { id, key } of bindings) {
+		const action = id === PICK_ID ? picker : byId.get(id);
+		if (!action) continue;
+		pi.registerShortcut(key, {
+			description: action.label,
+			handler: (ctx) => action.run(ctx),
+		});
 	}
+
+	pi.registerCommand("copy-clear", {
+		description: "Pick a copy-clear action",
+		handler: async (_args, ctx) => {
+			await picker.run(ctx);
+		},
+	});
 }
